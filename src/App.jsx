@@ -1113,6 +1113,9 @@ export default function App() {
               <div className="eyebrow orange">Right here in St. Joe</div>
               <h2 id="local-title">A local business helping local businesses.</h2>
               <p>
+                RepBlaze is a business-growth platform that turns customer experiences into stronger reputations, measurable customer activity, and smarter business decisions, using a proven, automated system built around your business.
+              </p>
+              <p>
                 RepBlaze is based in St. Joseph, Missouri, part of Dream Chasers Unlimited LLC. You won’t get a call center. You’ll
                 get someone who knows the town, can meet in person, and picks up the phone.
               </p>
