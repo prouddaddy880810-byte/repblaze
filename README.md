@@ -4,9 +4,10 @@ React + Vite single page, deployed on Vercel. `/api/*.js` are Vercel serverless 
 
 ```
 npm install
-npm run dev          # http://localhost:5173 – also serves /api/lead and /api/scan locally
+npm run dev          # http://localhost:5173 – also serves /api/lead, /api/scan, and /api/hunt locally
 npm run build
-npm run test:lead    # 15 offline tests for the lead route (Supabase + Resend mocked)
+npm run test:lead    # offline tests for the lead route (Supabase + Resend mocked)
+npm run test:hunt    # offline tests for prospect discovery (Places + Supabase mocked)
 python3 scripts/screenshots.py http://localhost:5173/   # desktop 1440 + mobile 390 previews → screenshots/
 ```
 
@@ -42,6 +43,43 @@ Table + RLS: [`supabase/leads.sql`](supabase/leads.sql) (RLS on, no anon policie
 \* At least one channel must be configured or every submission returns 502 (with the fallback shown). Configure both.
 
 The old `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are no longer used by the landing page.
+
+## Prospect discovery (`POST /api/hunt`)
+
+Protected, on-demand search for local businesses. It does not run on a timer, does not email anyone, and does not write the `leads` table or the Google Sheet.
+
+```bash
+curl -X POST https://repblaze.com/api/hunt \
+  -H "Authorization: Bearer $HUNTER_SECRET"
+```
+
+No request body. The route always searches these categories in St. Joseph, Missouri: plumber, HVAC contractor, roofing contractor, auto repair shop, landscaping company (up to 10 places each).
+
+Each place is scored (no website listed +45, under 10 reviews +30, under 40 +20, under 100 +10, rating under 4.2 +15, capped at 100) and upserted into Supabase `prospects` on `place_id`. `recommended_offer` is `WEBSITE_BUILD` when Google lists no website, otherwise `REVIEW_AUTOMATION`.
+
+Success is HTTP 200:
+
+```json
+{ "searched": 5, "stored": 2, "results": [
+  { "business": "Example Plumbing", "score": 90, "offer": "WEBSITE_BUILD" },
+  { "category": "roofing contractor", "error": "Places search failed" }
+]}
+```
+
+`stored` counts results that include `business`. A Places or database failure is an `{category, error}` item inside `results`, and the hunt continues. Check `stored` before treating a 200 as "everything was saved." Other statuses: `405` (not POST), `401` (missing or wrong bearer token, including when `HUNTER_SECRET` itself is unset), `503` (Places key or Supabase URL/service-role key missing).
+
+| Variable | Where | Required | Notes |
+|---|---|---|---|
+| `HUNTER_SECRET` | server, secret | yes | Long random string. Sent as `Authorization: Bearer`. Not in the Vercel project yet |
+| `GOOGLE_PLACES_API_KEY` | server, secret | yes | Google Places API (New) — `places.googleapis.com/v1/places:searchText`. Not in the Vercel project yet. Do not prefix with `VITE_` |
+| `SUPABASE_URL` | server | yes | Already set for production and preview. Same value `/api/lead` uses |
+| `SUPABASE_SERVICE_ROLE_KEY` | server, secret | yes | Already set for production and preview |
+
+Leave `PLACES_API_URL` unset. It is a test override and is ignored unless the value is `http://127.0.0.1` or `http://localhost`, so a live Places key cannot be pointed at another host.
+
+Before a real run: restore the Supabase project named `repblaze` if it is still paused, then run [`supabase/prospects.sql`](supabase/prospects.sql) in that project (not "Maintenance portal"). Production and preview both already have `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. A live call on either environment writes to whichever database that environment's URL points at.
+
+One call does five searches and up to fifty upserts, sequentially. The function allows 60 seconds. A platform timeout can leave a partial set of rows already upserted.
 
 ## Content rules
 

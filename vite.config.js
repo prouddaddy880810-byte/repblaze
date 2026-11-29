@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 
 /*
  * Dev-only: serve the Vercel functions in /api through the Vite dev server so
- * `npm run dev` exercises the real lead route locally (no `vercel dev` needed).
+ * `npm run dev` exercises /api/lead, /api/scan, and /api/hunt locally (no `vercel dev` needed).
  * Env vars come from the shell, e.g. `RESEND_API_KEY=... npm run dev`.
  * Production on Vercel ignores this plugin and runs /api/*.js as functions.
  */
