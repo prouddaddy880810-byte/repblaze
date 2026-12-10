@@ -4,6 +4,7 @@ import { CONTACT } from "./contact.js";
 import { BeforeAfterProfile, ReviewStarDemo } from "./Interactive.jsx";
 import { useReveal } from "./useReveal.js";
 import IntakeChat from "./IntakeChat.jsx";
+import OfferBanner from "./OfferBanner.jsx";
 
 /* Leads go to our own server route, which stores them (Supabase) AND emails Charlie. */
 const LEAD_ENDPOINT = "/api/lead";
@@ -755,6 +756,7 @@ export default function App() {
   return (
     <div className="site-shell" id="top">
       <header className="site-header no-print">
+        <OfferBanner />
         <div className="nav-shell">
           <a className="brand" href="#top" aria-label="RepBlaze home">
             <img src="/brand/flame-r.svg" alt="" width="44" height="44" />

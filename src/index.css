@@ -682,3 +682,20 @@ h1, h2, h3 { font-family: var(--display); font-optical-sizing: auto; color: var(
 .footer-script { font-size: 38px; }
 .wordmark .flame-text, .footer-script .flame-text { background: none; -webkit-text-fill-color: #f7731c; color: #f7731c; padding-right: 0; margin-right: 0; font-style: normal; }
 .brand img { object-fit: contain; }
+
+/* ----- limited-time offer banner (auto-hides after Dec 31, 2026, 11:59 PM CT) ----- */
+.offer-banner {
+  background: linear-gradient(120deg, #8f2416 0%, #b8360f 55%, #c8431a 100%);
+  color: #fff;
+  text-align: center;
+  padding: 9px 20px;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.offer-banner p { margin: 0 auto; max-width: 1180px; text-wrap: balance; }
+.offer-banner strong { font-weight: 800; letter-spacing: 0.01em; }
+@media (max-width: 560px) {
+  .offer-banner { padding: 8px 16px; font-size: 13.5px; }
+}
