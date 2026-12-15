@@ -48,6 +48,11 @@ create table if not exists public.leads (
   status           text not null default 'new'
                    check (status in ('new','contacted','qualified','won','lost','spam')),
 
+  -- delivery flags. Null means that channel still needs a backfill.
+  owner_notified_at timestamptz,
+  sheet_copied_at   timestamptz,
+  delivery_error    text,
+
   constraint leads_contact_required check (phone is not null or email is not null),
   constraint leads_sms_consent check (phone is null or consent_sms),
   constraint leads_email_consent check (email is null or consent_email)
@@ -61,6 +66,13 @@ alter table public.leads force row level security;
 
 -- No policies for anon/authenticated on purpose: only the service role (server) can touch this table.
 revoke all on table public.leads from anon, authenticated;
+
+-- Existing projects created before delivery flags: re-running this file adds them.
+alter table public.leads add column if not exists owner_notified_at timestamptz;
+alter table public.leads add column if not exists sheet_copied_at timestamptz;
+alter table public.leads add column if not exists delivery_error text;
+create index if not exists leads_delivery_pending_idx on public.leads (created_at)
+  where owner_notified_at is null or sheet_copied_at is null;
 
 -- ------------------------------------------------------------
 -- OPTIONAL (not recommended): if you ever go back to posting straight from the

@@ -3,7 +3,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { handleLead, _resetRateLimit } from "../api/lead.js";
+import { handleLead, _resetRateLimit, buildOwnerAlert } from "../api/lead.js";
 
 const GOOD = {
   name: "Jane Smith",
@@ -244,4 +244,149 @@ test("storage failed -> no sheets post", async () => {
   const f = async (url) => { urls.push(url); return new Response("x", { status: 500 }); };
   await run(GOOD, ENV_SHEETS, f);
   assert.ok(!urls.some((u) => u.includes("script.google")));
+});
+
+test("owner alert carries business, contact, request, and timestamp to hello@", async () => {
+  const calls = [];
+  const f = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    if (url.includes("script.google")) return new Response(JSON.stringify({ ok: true, sheet: true, emailed: true }), { status: 200 });
+    return new Response("", { status: 201 });
+  };
+  const { res } = await run(GOOD, ENV_SHEETS, f);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.notified, true);
+  const s = calls.find((c) => c.url.includes("script.google"));
+  assert.equal(s.body.alert.to, "hello@repblaze.com");
+  assert.match(s.body.alert.subject, /Main Street Auto Repair/);
+  assert.match(s.body.alert.text, /Business: Main Street Auto Repair/);
+  assert.match(s.body.alert.text, /Phone: \(816\) 555-0142/);
+  assert.match(s.body.alert.text, /Email: jane@example.com/);
+  assert.match(s.body.alert.text, /What they asked for: Need help\nwith reviews/);
+  assert.match(s.body.alert.text, /Received: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} America\/Chicago/);
+  assert.match(s.body.alert.text, new RegExp(GOOD.session_id));
+  assert.equal(s.body.lead.session_id, GOOD.session_id);
+  assert.equal(s.body.notify, true);
+});
+
+test("saved lead with no sheet env is logged for backfill instead of ignored", async () => {
+  const f = mockFetch();
+  const { res, log } = await run(GOOD, { SUPABASE_URL: ENV_BOTH.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: "k" }, f);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.notified, false);
+  assert.ok(log.lines.some((l) => l.includes("sheets copy failed") && l.includes("not_configured") && l.includes("NEEDS BACKFILL") && l.includes(GOOD.session_id)));
+  assert.ok(log.lines.some((l) => l.includes("owner email not sent NEEDS BACKFILL")));
+});
+
+test("an old script ack is a sheet copy, not an owner email", async () => {
+  const f = async (url) => {
+    if (url.includes("script.google")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    return new Response("", { status: 201 });
+  };
+  const { res, log } = await run(GOOD, ENV_SHEETS, f);
+  assert.equal(res.json.notified, false);
+  assert.ok(log.lines.some((l) => l.includes("owner email not sent NEEDS BACKFILL")));
+  assert.ok(!log.lines.some((l) => l.includes("sheets copy failed")));
+});
+
+test("apps script email failure detail does not keep the webhook secret", async () => {
+  const f = async (url) => {
+    if (url.includes("script.google")) return new Response(JSON.stringify({ ok: false, error: "unauthorized s3cret" }), { status: 200 });
+    return new Response("", { status: 201 });
+  };
+  const { log } = await run(GOOD, ENV_SHEETS, f);
+  const joined = log.lines.join("\n");
+  assert.ok(joined.includes("sheets copy failed"));
+  assert.ok(joined.includes("[redacted]"));
+  assert.ok(!joined.includes("s3cret"));
+});
+
+test("sheet network error is retried once", async () => {
+  let hits = 0;
+  const f = async (url) => {
+    if (url.includes("script.google")) {
+      hits++;
+      if (hits === 1) throw new TypeError("fetch failed");
+      return new Response(JSON.stringify({ ok: true, sheet: true, emailed: true }), { status: 200 });
+    }
+    return new Response("", { status: 201 });
+  };
+  const { res } = await run(GOOD, ENV_SHEETS, f);
+  assert.equal(hits, 2);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.notified, true);
+  assert.equal(res.json.stored, true);
+});
+
+test("duplicate session still posts to the webhook so a missed copy can finish", async () => {
+  const urls = [];
+  const f = async (url) => {
+    urls.push(url);
+    if (url.includes("script.google")) return new Response(JSON.stringify({ ok: true, sheet: true, emailed: true, duplicate: true }), { status: 200 });
+    return new Response("{}", { status: 409 });
+  };
+  const { res } = await run(GOOD, ENV_SHEETS, f);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.stored, true);
+  assert.equal(res.json.notified, true);
+  assert.equal(urls.filter((u) => u.includes("script.google")).length, 1);
+});
+
+test("backfill rejects a bad secret and retries a saved lead when the secret matches", async () => {
+  const denied = await run({}, ENV_SHEETS, mockFetch(), { headers: { "x-repblaze-backfill": "1", "x-repblaze-secret": "nope" } });
+  assert.equal(denied.res.statusCode, 401);
+
+  const calls = [];
+  const f = async (url, init) => {
+    const method = init?.method || "GET";
+    calls.push({ url, method, body: init?.body ? JSON.parse(init.body) : null });
+    if (url.includes("script.google")) return new Response(JSON.stringify({ ok: true, sheet: true, emailed: true }), { status: 200 });
+    if (method === "PATCH") return new Response("", { status: 204 });
+    return new Response(JSON.stringify([{
+      session_id: GOOD.session_id,
+      name: "Jane Smith",
+      business_name: "TEST - DO NOT CONTACT",
+      email: "jane@example.com",
+      phone: "(816) 555-0142",
+      notes: "Need a call",
+      status: "spam",
+      consent_email: true,
+      consent_sms: true,
+      created_at: "2026-12-15T17:16:06.142Z",
+      owner_notified_at: null,
+      sheet_copied_at: null,
+    }]), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const { res } = await run({}, ENV_SHEETS, f, { headers: { "x-repblaze-backfill": "1", "x-repblaze-secret": "s3cret" } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.checked, 1);
+  assert.equal(res.json.notified, 1);
+  assert.equal(res.json.sheeted, 1);
+  assert.equal(res.json.failed, 0);
+  const posted = calls.find((c) => c.url.includes("script.google"));
+  assert.equal(posted.body.lead.business_name, "TEST - DO NOT CONTACT");
+  assert.equal(posted.body.lead.status, "spam");
+  assert.match(posted.body.alert.subject, /^\[TEST\]/);
+  assert.equal(posted.body.alert.to, "hello@repblaze.com");
+  const flagged = calls.find((c) => c.method === "PATCH");
+  assert.ok(flagged.body.owner_notified_at);
+  assert.ok(flagged.body.sheet_copied_at);
+  assert.equal(flagged.body.delivery_error, null);
+});
+
+test("test leads are labeled in the owner subject", () => {
+  const alert = buildOwnerAlert({
+    name: "QA",
+    business_name: "TEST - DO NOT CONTACT",
+    email: "qa@example.com",
+    notes: "probe",
+    status: "spam",
+    session_id: "abc-123",
+    created_at: "2026-12-15 11:16:06",
+    consent_email: true,
+  });
+  assert.match(alert.subject, /^\[TEST\] /);
+  assert.match(alert.text, /What they asked for: probe/);
+  assert.match(alert.text, /Received: 2026-12-15 11:16:06 America\/Chicago/);
+  assert.equal(alert.to, "hello@repblaze.com");
 });
