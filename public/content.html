@@ -51,5 +51,9 @@ $('#loginForm').onsubmit=e=>{e.preventDefault();key=$('#keyInput').value.trim();
 $('#generate').onclick=async()=>{showError();$('#generate').disabled=true;$('#generate').textContent='Working…';try{await api({action:'generate'});filter='READY_FOR_REVIEW';await load()}catch(e){showError(e.message)}finally{$('#generate').disabled=false;$('#generate').textContent='Generate Next Batch'}};
 $('#refresh').onclick=load;$('#lock').onclick=()=>{sessionStorage.removeItem('repblaze_admin_key');key='';gate()};gate();
 </script>
+<script>
+  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>
